@@ -1,0 +1,147 @@
+"""The three cards. Pure functions: data + theme in, SVG text out."""
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+
+from gh_data import GitHubProfile, Week
+from lc_data import LeetCodeStats
+from metrics import MONTHS, active_days, compact, format_range, month_ticks, streaks
+from svg import BAR_GAP, card, clip, column, esc, icon, segmented_bar, text, tspan
+from theme import Theme
+
+OVERVIEW_W, OVERVIEW_H = 840, 322
+SMALL_W, SMALL_H = 410, 206
+PAD = 36
+SMALL_PAD = 30
+NAME_LIMIT, HANDLE_LIMIT = 40, 24
+ROW_Y, ROW_STEP, BAR_Y = 92, 26, 170  # shared by both small cards so they line up
+
+
+@dataclass(frozen=True)
+class Tile:
+    icon: str
+    label: str
+    value: str
+    unit: str
+    sub: str
+
+
+# ---------------------------------------------------------------- overview ---
+
+def overview_tiles(profile: GitHubProfile, this_year: int) -> tuple[Tile, ...]:
+    _, longest = streaks(profile.all_days)
+    stars = f"{profile.stars} star" + ("" if profile.stars == 1 else "s")
+    return (
+        Tile("pulse", "Contributions", compact(profile.all_time_contributions), "", "all time"),
+        Tile("calendar", "Past year", compact(profile.past_year_contributions), "", "contributions"),
+        Tile("git-commit", "Active days", compact(active_days(profile.past_year_days)), "", "in the past year"),
+        Tile("flame", "Longest streak", str(longest.length), " days" if longest.length != 1 else " day",
+             format_range(longest.start, longest.end, this_year)),
+        Tile("repo", "Public repos", compact(profile.public_repos), "", stars),
+    )
+
+
+def _tiles(tiles: Sequence[Tile], theme: Theme) -> list[str]:
+    width = (OVERVIEW_W - 2 * PAD) / len(tiles)
+    out: list[str] = []
+    for i, tile in enumerate(tiles):
+        x0 = PAD + i * width
+        x = x0 + (18 if i else 0)
+        if i:
+            out.append(f'<line x1="{x0:.1f}" y1="110" x2="{x0:.1f}" y2="182" stroke="{theme.hairline}"/>')
+        out.append(icon(tile.icon, x, 114, 14, theme.muted))
+        out.append(text(x + 20, 125.5, esc(tile.label), size=12.5, fill=theme.muted))
+        value = tspan(tile.value) + (tspan(tile.unit, size=14, fill=theme.muted, weight=400) if tile.unit else "")
+        out.append(text(x, 160, value, size=28, fill=theme.text, weight=600))
+        out.append(text(x, 180, esc(tile.sub), size=11.5, fill=theme.muted))
+    return out
+
+
+def _weekly_chart(weeks: Sequence[Week], theme: Theme) -> list[str]:
+    if not weeks:
+        return []
+    top, base = 242.0, 282.0
+    slot = (OVERVIEW_W - 2 * PAD) / len(weeks)
+    peak = max(w.total for w in weeks)
+    out = [text(PAD, 214, "Weekly contributions · past 12 months", size=12, fill=theme.muted),
+           f'<line x1="{PAD}" y1="{base + 0.5}" x2="{OVERVIEW_W - PAD}" y2="{base + 0.5}" stroke="{theme.hairline}"/>']
+    peak_index = max((i for i, w in enumerate(weeks) if w.total == peak), default=0)
+    for i, week in enumerate(weeks):
+        if week.total <= 0 or peak <= 0:
+            continue
+        height = max(2.5, (base - top) * week.total / peak)
+        colour = theme.accent if i == len(weeks) - 1 else theme.bar
+        out.append(column(PAD + i * slot + BAR_GAP / 2, base, slot - BAR_GAP, height, colour))
+    if peak > 0:
+        px = min(max(PAD + (peak_index + 0.5) * slot, PAD + 10), OVERVIEW_W - PAD - 10)
+        out.append(text(px, top - 5, compact(peak), size=11, fill=theme.text, weight=600, anchor="middle"))
+    for index, label in month_ticks([w.start for w in weeks]):
+        x = PAD + index * slot
+        if x < OVERVIEW_W - PAD - 22:
+            out.append(text(x + 1, 300, label, size=11, fill=theme.muted))
+    return out
+
+
+def render_overview(profile: GitHubProfile, theme: Theme, today: date) -> str:
+    joined = date.fromisoformat(profile.created_at[:10])
+    tiles = overview_tiles(profile, today.year)
+    body = [
+        text(PAD, 58, esc(clip(profile.name, NAME_LIMIT)), size=22, fill=theme.text, weight=600),
+        text(PAD, 82, esc(f"@{profile.login} · on GitHub since {MONTHS[joined.month - 1]} {joined.year}"),
+             size=13, fill=theme.muted),
+        *_tiles(tiles, theme),
+        *_weekly_chart(profile.past_year_weeks, theme),
+    ]
+    desc = "; ".join(f"{t.label}: {t.value}{t.unit} {t.sub}".strip() for t in tiles)
+    return card(OVERVIEW_W, OVERVIEW_H, theme, f"{profile.name} on GitHub", desc, body)
+
+
+# ---------------------------------------------------------------- languages --
+
+def _percent(share: float) -> str:
+    return "<0.1%" if 0 < share < 0.001 else f"{share * 100:.1f}%"
+
+
+def render_languages(shares: Sequence[tuple[str, float]], theme: Theme) -> str:
+    colour = {name: theme.languages.get(name, theme.other) for name, _ in shares}
+    inner = SMALL_W - 2 * SMALL_PAD
+    col_w = inner / 2
+    body = [
+        text(SMALL_PAD, 50, "Languages", size=16, fill=theme.text, weight=600),
+        text(SMALL_W - SMALL_PAD, 50, "public repos", size=12, fill=theme.muted, anchor="end"),
+        segmented_bar(SMALL_PAD, BAR_Y, inner, 8, [(s, colour[n]) for n, s in shares], "langbar"),
+    ]
+    for i, (name, share) in enumerate(shares[:6]):
+        x = SMALL_PAD + (i % 2) * (col_w + 6)
+        y = ROW_Y + (i // 2) * ROW_STEP
+        body.append(f'<circle cx="{x + 5}" cy="{y - 4.5}" r="5" fill="{colour[name]}"/>')
+        body.append(text(x + 18, y, esc(name), size=13, fill=theme.text))
+        body.append(text(x + col_w - 14, y, _percent(share), size=13, fill=theme.muted, anchor="end", cls="num"))
+    desc = ", ".join(f"{n} {_percent(s)}" for n, s in shares)
+    return card(SMALL_W, SMALL_H, theme, "Languages in public repositories", desc, body)
+
+
+# ---------------------------------------------------------------- leetcode ---
+
+def render_leetcode(stats: LeetCodeStats, theme: Theme) -> str:
+    inner = SMALL_W - 2 * SMALL_PAD
+    right = SMALL_W - SMALL_PAD
+    body = [
+        text(SMALL_PAD, 50, "LeetCode", size=16, fill=theme.text, weight=600),
+        text(right, 50, esc("@" + clip(stats.username, HANDLE_LIMIT)), size=12, fill=theme.muted, anchor="end"),
+        text(SMALL_PAD, 120, compact(stats.solved), size=40, fill=theme.text, weight=600),
+        text(SMALL_PAD, 142, "problems solved", size=12.5, fill=theme.muted),
+    ]
+    for i, (level, colour) in enumerate(zip(stats.by_difficulty, theme.difficulty)):
+        y = ROW_Y + i * ROW_STEP
+        body.append(f'<circle cx="{195}" cy="{y - 4.5}" r="5" fill="{colour}"/>')
+        body.append(text(208, y, esc(level.name), size=13, fill=theme.text))
+        value = tspan(f"{level.solved:,}", weight=600) + tspan(f" / {level.total:,}", size=12, fill=theme.muted)
+        body.append(text(right, y, value, size=13, fill=theme.text, anchor="end", cls="num"))
+    solved = max(stats.solved, 1)
+    parts = [(d.solved / solved, c) for d, c in zip(stats.by_difficulty, theme.difficulty)]
+    body.append(segmented_bar(SMALL_PAD, BAR_Y, inner, 8, parts, "lcbar"))
+    desc = f"{stats.solved} solved; " + ", ".join(f"{d.name} {d.solved} of {d.total}" for d in stats.by_difficulty)
+    return card(SMALL_W, SMALL_H, theme, f"LeetCode {stats.username}", desc, body)
