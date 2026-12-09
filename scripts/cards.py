@@ -15,6 +15,8 @@ OVERVIEW_W, OVERVIEW_H = 840, 322
 SMALL_W, SMALL_H = 410, 206
 PAD = 36
 SMALL_PAD = 30
+CARD_GAP = OVERVIEW_W - 2 * SMALL_W  # between the two small cards, and below the overview
+BASELINE_GAP = 6  # the line box already leaves this much below the overview image
 NAME_LIMIT, HANDLE_LIMIT = 40, 24
 ROW_Y, ROW_STEP, BAR_Y = 92, 26, 170  # shared by both small cards so they line up
 
@@ -120,7 +122,8 @@ def render_languages(shares: Sequence[tuple[str, float]], theme: Theme) -> str:
         body.append(text(x + 18, y, esc(name), size=13, fill=theme.text))
         body.append(text(x + col_w - 14, y, _percent(share), size=13, fill=theme.muted, anchor="end", cls="num"))
     desc = ", ".join(f"{n} {_percent(s)}" for n, s in shares)
-    return card(SMALL_W, SMALL_H, theme, "Languages in public repositories", desc, body)
+    return card(SMALL_W, SMALL_H, theme, "Languages in public repositories", desc, body,
+                margin_right=CARD_GAP // 2, margin_top=CARD_GAP - BASELINE_GAP)
 
 
 # ---------------------------------------------------------------- leetcode ---
@@ -144,4 +147,5 @@ def render_leetcode(stats: LeetCodeStats, theme: Theme) -> str:
     parts = [(d.solved / solved, c) for d, c in zip(stats.by_difficulty, theme.difficulty)]
     body.append(segmented_bar(SMALL_PAD, BAR_Y, inner, 8, parts, "lcbar"))
     desc = f"{stats.solved} solved; " + ", ".join(f"{d.name} {d.solved} of {d.total}" for d in stats.by_difficulty)
-    return card(SMALL_W, SMALL_H, theme, f"LeetCode {stats.username}", desc, body)
+    return card(SMALL_W, SMALL_H, theme, f"LeetCode {stats.username}", desc, body,
+                margin_left=CARD_GAP // 2, margin_top=CARD_GAP - BASELINE_GAP)

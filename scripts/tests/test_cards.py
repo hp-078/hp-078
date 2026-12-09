@@ -71,6 +71,13 @@ class CardRenderTests(unittest.TestCase):
                                            Difficulty("Hard", 0, 2)))
         parse(render_leetcode(empty, THEMES[0]))
 
+    def test_two_small_cards_span_exactly_the_overview_width(self):
+        def width(svg):
+            return int(parse(svg).documentElement.getAttribute("width"))
+        overview = width(render_overview(profile(), THEMES[0], TODAY))
+        small = width(render_languages([("JavaScript", 1.0)], THEMES[0])) + width(render_leetcode(LEETCODE, THEMES[0]))
+        self.assertEqual(small, overview)
+
     def test_alt_description_carries_the_numbers(self):
         svg = render_leetcode(LEETCODE, THEMES[0])
         self.assertIn("238 solved", svg)

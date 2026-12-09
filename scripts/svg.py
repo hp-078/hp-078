@@ -67,12 +67,18 @@ def segmented_bar(x: float, y: float, width: float, height: float,
     return "".join(out)
 
 
-def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Sequence[str]) -> str:
-    """A felt card: solid surface, faint felt grain, and a stitched seam inside the edge."""
+def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Sequence[str],
+         margin_left: int = 0, margin_right: int = 0, margin_top: int = 0) -> str:
+    """A felt card: solid surface, faint felt grain, and a stitched seam inside the edge.
+
+    The margins are transparent space around the card, so two half-width cards placed
+    at 50% + 50% line up exactly with, and sit one gap below, a full-width card.
+    """
     inner_w, inner_h = width - 2 * STITCH_INSET, height - 2 * STITCH_INSET
+    canvas_w, canvas_h = width + margin_left + margin_right, height + margin_top
     return "".join([
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="{height}" '
-        f'viewBox="0 0 {width} {height}" role="img" aria-labelledby="title desc">',
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="{canvas_w}" height="{canvas_h}" '
+        f'viewBox="0 0 {canvas_w} {canvas_h}" role="img" aria-labelledby="title desc">',
         f'<title id="title">{esc(title)}</title><desc id="desc">{esc(desc)}</desc>',
         "<defs>",
         '<filter id="felt" x="0" y="0" width="100%" height="100%">',
@@ -82,6 +88,7 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
         "</filter>",
         "</defs>",
         f"<style>text{{font-family:{FONT};}} .num{{font-variant-numeric:tabular-nums;}}</style>",
+        f'<g transform="translate({margin_left} {margin_top})">',
         f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{CARD_RADIUS}" '
         f'fill="{theme.bg}" stroke="{theme.border}"/>',
         f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{CARD_RADIUS}" filter="url(#felt)"/>',
@@ -89,5 +96,6 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
         f'rx="{CARD_RADIUS - STITCH_INSET + 2}" fill="none" stroke="{theme.stitch}" stroke-width="1.25" '
         f'stroke-dasharray="5 4" stroke-linecap="round"/>',
         *body,
+        "</g>",
         "</svg>",
     ])
