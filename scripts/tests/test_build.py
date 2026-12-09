@@ -65,7 +65,7 @@ class MainTests(unittest.TestCase):
             self.assertFalse((Path(tmp) / "overview-light.svg").exists())
 
     def test_missing_character_draws_the_card_without_it(self):
-        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_stats, "load_data_uri", return_value=None):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch.object(build_stats, "load_character", return_value=None):
             self.assertEqual(self.run_main(Path(tmp)), 0)
             self.assertNotIn("<image", (Path(tmp) / "overview-light.svg").read_text(encoding="utf-8"))
 

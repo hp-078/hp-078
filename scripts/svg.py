@@ -70,13 +70,13 @@ def segmented_bar(x: float, y: float, width: float, height: float,
 
 def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Sequence[str],
          margin_left: int = 0, margin_right: int = 0, margin_top: int = 0,
-         behind: Sequence[str] = (), extra_css: str = "") -> str:
+         front: Sequence[str] = (), extra_css: str = "") -> str:
     """A felt card: solid surface, faint felt grain, and a stitched seam inside the edge.
 
     The margins are transparent space around the card, so two half-width cards placed
     at 50% + 50% line up exactly with, and sit one gap below, a full-width card.
-    `behind` is drawn first, in canvas coordinates, so the card hides whatever of it
-    overlaps (the character peeking over the top edge).
+    `front` is drawn last, in canvas coordinates, over the card (the character seated
+    on its top edge, feet over the front).
     """
     inner_w, inner_h = width - 2 * STITCH_INSET, height - 2 * STITCH_INSET
     canvas_w, canvas_h = width + margin_left + margin_right, height + margin_top
@@ -92,7 +92,6 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
         "</filter>",
         "</defs>",
         f"<style>{font_css()}text{{font-family:{FONT};}} .num{{font-variant-numeric:tabular-nums;}}{extra_css}</style>",
-        *behind,
         f'<g transform="translate({margin_left} {margin_top})">',
         f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{CARD_RADIUS}" '
         f'fill="{theme.bg}" stroke="{theme.border}"/>',
@@ -102,5 +101,6 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
         f'stroke-dasharray="5 4" stroke-linecap="round"/>',
         *body,
         "</g>",
+        *front,
         "</svg>",
     ])

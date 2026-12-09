@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from cards import render_languages, render_overview, render_solving
-from character import load_data_uri
+from character import load_character
 from codolio_data import fetch_codolio, with_live_count
 from gh_data import fetch_github
 from lc_data import fetch_leetcode
@@ -68,9 +68,9 @@ def build_github(out_dir: Path, login: str, token: str) -> int:
         known=set(LIGHT.languages),
         min_share=MIN_LANGUAGE_SHARE,
     )
-    character = load_data_uri()
+    character = load_character()
     if character is None:
-        LOG.warning("Character cut-out missing; overview card drawn without it")
+        LOG.warning("Character layers missing, unreadable or resized; overview card drawn without him")
     changed = render_all(out_dir, "overview", lambda t: render_overview(profile, t, today, character))
     return changed + render_all(out_dir, "languages", lambda t: render_languages(shares, t))
 

@@ -5,8 +5,8 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
-from character import CSS as PEEK_CSS
-from character import PEEK_H, render_peek
+from character import CSS as CHARACTER_CSS
+from character import SIT_H, Character, render_sitting
 from gh_data import GitHubProfile, Week
 from codolio_data import SolvingStats
 from metrics import MONTHS, active_days, compact, format_range, month_ticks, streaks
@@ -88,8 +88,8 @@ def _weekly_chart(weeks: Sequence[Week], theme: Theme) -> list[str]:
     return out
 
 
-def render_overview(profile: GitHubProfile, theme: Theme, today: date, character: str | None = None) -> str:
-    """`character` is the cut-out's data URI; with it, the plush peeks over the card's top edge."""
+def render_overview(profile: GitHubProfile, theme: Theme, today: date, character: Character | None = None) -> str:
+    """With `character`, the plush sits on the card's top edge above the last tile."""
     joined = date.fromisoformat(profile.created_at[:10])
     tiles = overview_tiles(profile, today.year)
     body = [
@@ -105,8 +105,9 @@ def render_overview(profile: GitHubProfile, theme: Theme, today: date, character
         return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body)
     # Centred over the last tile, opposite the name.
     centre_x = PAD + (len(tiles) - 0.5) * (OVERVIEW_W - 2 * PAD) / len(tiles)
-    return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body, margin_top=PEEK_H,
-                behind=[render_peek(centre_x, PEEK_H, character)], extra_css=PEEK_CSS)
+    seat = render_sitting(centre_x, (0, SIT_H, OVERVIEW_W, OVERVIEW_H), character, theme)
+    return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body, margin_top=SIT_H,
+                front=[seat], extra_css=CHARACTER_CSS)
 
 
 # ---------------------------------------------------------------- languages --

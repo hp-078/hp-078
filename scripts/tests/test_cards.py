@@ -11,14 +11,17 @@ from xml.dom import minidom
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from build_stats import write_if_changed  # noqa: E402
-from cards import overview_tiles, render_languages, render_overview, render_solving, solving_rows  # noqa: E402
-from character import PEEK_H  # noqa: E402
+from cards import OVERVIEW_W, PAD, overview_tiles, render_languages, render_overview, render_solving, solving_rows  # noqa: E402
+from character import BUBBLE_H, BUBBLE_W, GREETING, SIT_H, TAIL_W, Character  # noqa: E402
 from codolio_data import Platform, SolvingStats  # noqa: E402
 from gh_data import GitHubProfile, Repo, Week  # noqa: E402
 from theme import THEMES  # noqa: E402
 
 TODAY = date(2026, 12, 9)
-CHARACTER = "data:image/webp;base64,UklGRg=="  # stand-in; the real cut-out is tested in test_assets
+# Stand-ins (distinct so each layer can be traced); the real layers are tested in test_assets.
+CHARACTER = Character("data:image/webp;base64,Ym9keQ==", "data:image/webp;base64,YXJt",
+                      "data:image/webp;base64,c2xlZXZl")
+SEAT_CENTRE_X = PAD + 4.5 * (OVERVIEW_W - 2 * PAD) / 5  # over the fifth of five tiles
 
 
 def profile(name="Harsh Pipaliya", weeks=None, days=None, stars=10):
@@ -98,17 +101,68 @@ class CardRenderTests(unittest.TestCase):
 
 
 class CharacterTests(unittest.TestCase):
-    def test_character_adds_room_above_the_card_and_animates_gently(self):
-        plain = render_overview(profile(), THEMES[0], TODAY)
-        peek = render_overview(profile(), THEMES[0], TODAY, CHARACTER)
-        self.assertEqual(size(peek)[1], size(plain)[1] + PEEK_H)
-        self.assertEqual(size(peek)[0], size(plain)[0])
-        self.assertEqual(peek.count('class="lid"'), 2)
-        self.assertIn("prefers-reduced-motion:reduce", peek)
+    def setUp(self):
+        self.plain = render_overview(profile(), THEMES[0], TODAY)
+        self.seated = render_overview(profile(), THEMES[0], TODAY, CHARACTER)
 
-    def test_character_sits_behind_the_card(self):
-        peek = render_overview(profile(), THEMES[0], TODAY, CHARACTER)
-        self.assertLess(peek.index(CHARACTER), peek.index(f'fill="{THEMES[0].bg}"'))
+    def test_character_adds_room_above_the_card_and_animates_gently(self):
+        self.assertEqual(size(self.seated)[1], size(self.plain)[1] + SIT_H)
+        self.assertEqual(size(self.seated)[0], size(self.plain)[0])
+        self.assertEqual(self.seated.count('class="lid"'), 2)
+        reduced = re.search(r"prefers-reduced-motion:reduce\)\{([^{]*)\{", self.seated).group(1)
+        for cls in (".breathe", ".lid", ".arm", ".hello"):
+            self.assertIn(cls, reduced)
+
+    def test_wave_and_greeting_play_once_per_visit(self):
+        for cls in ("arm", "hello"):
+            rule = re.search(r"\." + cls + r"\{[^}]*\}", self.seated).group(0)
+            self.assertIn(" 1 both", rule)
+            self.assertNotIn("infinite", rule)
+
+    def test_greeting_is_hidden_without_animation_and_the_arm_rests_as_photographed(self):
+        self.assertIn(GREETING, self.seated)
+        self.assertEqual(self.seated.count('<g class="hello" opacity="0">'), 1)  # no CSS: no bubble
+        self.assertRegex(self.seated, r"@keyframes wave\{0%\{transform:rotate\(0deg\)\}")
+        self.assertRegex(self.seated, r"100%\{transform:rotate\(0deg\)\}\}")
+
+    def test_greeting_bubble_fits_the_empty_space_above_the_card(self):
+        tip_x, tip_y = map(float, re.search(
+            r'<g transform="translate\(([\d.]+) ([\d.]+)\)"><g class="hello"', self.seated).groups())
+        self.assertGreater(tip_x - BUBBLE_W - TAIL_W, PAD)  # clear of the card's left padding
+        self.assertLess(tip_y + BUBBLE_H / 2, SIT_H)  # wholly above the card edge
+
+    def test_character_sits_in_front_of_the_card_on_its_top_edge(self):
+        card_surface = self.seated.index(f'fill="{THEMES[0].bg}"')
+        self.assertGreater(self.seated.index('<use href="#plush-body"/>'), card_surface)
+        self.assertIn(f'translate({SEAT_CENTRE_X:.1f} {SIT_H:.1f}) scale', self.seated)  # seat on the edge
+
+    def test_seat_shadow_falls_only_on_the_card(self):
+        self.assertIn(f'<clipPath id="on-card"><rect x="0" y="{SIT_H}"', self.seated)
+        self.assertIn('<g clip-path="url(#on-card)">', self.seated)
+
+    def test_shadow_is_cast_from_exactly_where_the_figure_stands(self):
+        figure_x, figure_y = map(float, re.search(r'translate\(([\d.]+) ([\d.]+)\) scale\(0.5\)"><g class="breathe"',
+                                                  self.seated).groups())
+        offset_x, offset_y = map(float, re.search(r'translate\(-([\d.]+) -([\d.]+)\)">\s*<use href="#plush-body"/>',
+                                                  self.seated).groups())
+        shadow_x, shadow_y = map(float, re.search(r'clip-path="url\(#on-card\)"><g transform="translate\(([\d.]+) ([\d.]+)\)',
+                                                  self.seated).groups())
+        self.assertAlmostEqual(shadow_x, figure_x - offset_x * 0.5, delta=0.06)
+        self.assertAlmostEqual(shadow_y, figure_y - offset_y * 0.5, delta=0.06)
+
+    def test_ids_are_unique_within_each_card(self):
+        for svg in (self.seated, render_solving(SOLVING, THEMES[1]), render_languages([("Python", 1.0)], THEMES[1])):
+            ids = re.findall(r' id="([^"]+)"', svg)
+            self.assertEqual(len(ids), len(set(ids)), ids)
+
+    def test_every_layer_is_embedded_once_per_role(self):
+        for uri in (CHARACTER.body, CHARACTER.arm, CHARACTER.sleeve):
+            self.assertEqual(self.seated.count(uri), 1)
+
+    def test_no_character_means_no_greeting_or_extra_space(self):
+        self.assertNotIn("plush-body", self.plain)
+        self.assertNotIn(GREETING, self.plain)
+        self.assertNotIn("@keyframes", self.plain)
 
 
 class SolvingRowTests(unittest.TestCase):
