@@ -9,7 +9,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from types import MappingProxyType
 
-FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"
+FONT = "'CardSans',-apple-system,BlinkMacSystemFont,'Segoe UI','Noto Sans',Helvetica,Arial,sans-serif"
 
 # Markup/styling/config, not programming languages: left out of the language card.
 EXCLUDED_LANGUAGES = frozenset(
@@ -32,7 +32,7 @@ class Theme:
     accent: str  # the current week
     languages: Mapping[str, str]  # fixed colour per language, never by rank
     other: str
-    difficulty: tuple[str, str, str]  # Easy -> Hard, one-hue ordinal ramp
+    platforms: Mapping[str, str]  # fixed colour per coding platform (Codolio id), same validated hues
 
 
 LIGHT = Theme(
@@ -50,7 +50,9 @@ LIGHT = Theme(
         {"JavaScript": "#A87418", "TypeScript": "#365495", "Python": "#2E9C76", "Java": "#97310C", "C++": "#A860A7"}
     ),
     other="#A89A8A",
-    difficulty=("#C99A64", "#9C6634", "#5A3519"),
+    platforms=MappingProxyType(
+        {"leetcode": "#A87418", "geeksforgeeks": "#2E9C76", "codechef": "#97310C", "codeforces": "#365495", "hackerrank": "#A860A7"}
+    ),
 )
 
 DARK = Theme(
@@ -68,7 +70,9 @@ DARK = Theme(
         {"JavaScript": "#CF880D", "TypeScript": "#366CB5", "Python": "#47A681", "Java": "#9B4E38", "C++": "#C776C6"}
     ),
     other="#6E6156",
-    difficulty=("#7E522E", "#B07C45", "#E2BC8A"),
+    platforms=MappingProxyType(
+        {"leetcode": "#CF880D", "geeksforgeeks": "#47A681", "codechef": "#9B4E38", "codeforces": "#366CB5", "hackerrank": "#C776C6"}
+    ),
 )
 
 THEMES = (LIGHT, DARK)

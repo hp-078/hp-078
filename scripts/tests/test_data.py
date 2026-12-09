@@ -10,6 +10,7 @@ from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
+import codolio_data  # noqa: E402
 import gh_data  # noqa: E402
 import lc_data  # noqa: E402
 import net  # noqa: E402
@@ -98,6 +99,81 @@ class LeetCodeParsingTests(unittest.TestCase):
                     lc_data.fetch_leetcode("x")
 
 
+def codolio_entry(platform, solved):
+    return {"platform": platform, "totalQuestionStats": None if solved is None else {"totalQuestionCounts": solved}}
+
+
+def codolio_payload(entries, success=True):
+    return {"status": {"success": success, "code": 200},
+            "data": {"id": 1, "userDetails": {"id": "someone@example.test"},  # personal fields exist; never read
+                     "platformProfiles": {"userId": 1, "platformProfiles": entries}}}
+
+
+class CodolioParsingTests(unittest.TestCase):
+    def fetch(self, payload):
+        with mock.patch.object(codolio_data, "get_json", return_value=payload) as get:
+            return codolio_data.fetch_codolio("hp-078"), get
+
+    def test_counts_are_read_per_platform_most_solved_first(self):
+        stats, get = self.fetch(codolio_payload([
+            codolio_entry("leetcode", 210), codolio_entry("geeksforgeeks", 18),
+            codolio_entry("hackerrank", 88), codolio_entry("codeforces", 0), codolio_entry("newsite", None),
+        ]))
+        self.assertEqual([(p.name, p.solved) for p in stats.platforms],
+                         [("LeetCode", 210), ("HackerRank", 88), ("GeeksforGeeks", 18)])
+        self.assertEqual(stats.total, 316)
+        self.assertIn("userKey=hp-078", get.call_args.args[0])
+
+    def test_unknown_platform_gets_a_readable_name(self):
+        stats, _ = self.fetch(codolio_payload([codolio_entry("newsite", 3)]))
+        self.assertEqual(stats.platforms[0].name, "Newsite")
+
+    def test_failure_status_and_changed_shapes_become_fetch_errors(self):
+        for payload in (codolio_payload([], success=False), {"data": None}, {"status": {"success": True}},
+                        codolio_payload([{"no_platform": 1}])):
+            with self.subTest(payload=payload), self.assertRaises(FetchError):
+                self.fetch(payload)
+
+    def test_an_empty_profile_is_refused_so_the_previous_card_stays(self):
+        for entries in (None, [], [codolio_entry("leetcode", 0)]):
+            with self.subTest(entries=entries), self.assertRaises(FetchError):
+                self.fetch(codolio_payload(entries))
+
+    def test_counts_must_be_whole_numbers_and_bad_values_never_reach_the_message(self):
+        for bad in (float("inf"), "abc@x.com", True, 2.5, -3):
+            with self.subTest(bad=bad), self.assertRaises(FetchError) as caught:
+                self.fetch(codolio_payload([codolio_entry("leetcode", 5), codolio_entry("hackerrank", bad)]))
+            self.assertNotIn("abc@x.com", str(caught.exception))
+            self.assertNotIn("inf", str(caught.exception).lower().replace("info", ""))
+
+    def test_a_digit_string_count_is_accepted(self):
+        stats, _ = self.fetch(codolio_payload([codolio_entry("leetcode", "42")]))
+        self.assertEqual(stats.total, 42)
+
+    def test_aliases_of_one_platform_merge_into_one_row(self):
+        stats, _ = self.fetch(codolio_payload([codolio_entry("codestudio", 4), codolio_entry("code360", 6)]))
+        self.assertEqual([(p.name, p.solved) for p in stats.platforms], [("Code360", 10)])
+
+    def test_unknown_platform_names_are_tidied_and_bounded(self):
+        stats, _ = self.fetch(codolio_payload([codolio_entry("CODING_NINJAS", 3), codolio_entry("x" * 80, 1)]))
+        names = [p.name for p in stats.platforms]
+        self.assertEqual(names[0], "Coding Ninjas")
+        self.assertLessEqual(len(names[1]), 16)
+
+    def test_live_count_only_ever_raises_a_platform(self):
+        stats = codolio_data.SolvingStats("x", (codolio_data.Platform("leetcode", "LeetCode", 210),
+                                                codolio_data.Platform("hackerrank", "HackerRank", 300)))
+        topped = codolio_data.with_live_count(stats, "leetcode", 238)
+        self.assertEqual([(p.key, p.solved) for p in topped.platforms], [("hackerrank", 300), ("leetcode", 238)])
+        stale = codolio_data.with_live_count(stats, "leetcode", 100)
+        self.assertEqual(dict((p.key, p.solved) for p in stale.platforms)["leetcode"], 210)
+
+    def test_live_count_adds_a_platform_codolio_does_not_track(self):
+        stats = codolio_data.SolvingStats("x", ())
+        self.assertEqual(codolio_data.with_live_count(stats, "leetcode", 5).total, 5)
+        self.assertEqual(codolio_data.with_live_count(stats, "leetcode", 0).platforms, ())
+
+
 class PaginationGuardTests(unittest.TestCase):
     def test_a_cursor_that_does_not_advance_stops_the_loop(self):
         stuck = profile_page([repo("a", 0, {})], has_next=True, cursor="same")
@@ -142,6 +218,24 @@ class NetTests(unittest.TestCase):
             with self.assertRaises(FetchError):
                 net.post_json("https://example.test", {})
         self.assertEqual(call.call_count, net.RETRIES + 1)
+
+    def test_rate_limiting_is_retried(self):
+        error = urllib.error.HTTPError("https://example.test", 429, "Too Many Requests", {}, io.BytesIO(b""))
+        with mock.patch.object(net.urllib.request, "urlopen", side_effect=[error, self._respond({"ok": 1})]), \
+             mock.patch.object(net.time, "sleep"):
+            self.assertEqual(net.get_json("https://example.test/x"), {"ok": 1})
+
+    def test_an_oversized_body_is_refused(self):
+        with mock.patch.object(net, "MAX_BYTES", 8), \
+             mock.patch.object(net.urllib.request, "urlopen", return_value=self._respond({"padding": "x" * 50})):
+            with self.assertRaises(FetchError):
+                net.get_json("https://example.test/x", retries=0)
+
+    def test_get_sends_no_body_and_returns_json(self):
+        with mock.patch.object(net.urllib.request, "urlopen", return_value=self._respond({"ok": 1})) as call:
+            self.assertEqual(net.get_json("https://example.test/x"), {"ok": 1})
+        request = call.call_args.args[0]
+        self.assertEqual((request.get_method(), request.data), ("GET", None))
 
     def test_a_body_that_is_not_an_object_is_rejected(self):
         with mock.patch.object(net.urllib.request, "urlopen", return_value=self._respond([1, 2])):

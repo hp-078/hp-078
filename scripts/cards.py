@@ -5,8 +5,10 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 
+from character import CSS as PEEK_CSS
+from character import PEEK_H, render_peek
 from gh_data import GitHubProfile, Week
-from lc_data import LeetCodeStats
+from codolio_data import SolvingStats
 from metrics import MONTHS, active_days, compact, format_range, month_ticks, streaks
 from svg import BAR_GAP, card, clip, column, esc, icon, segmented_bar, text, tspan
 from theme import Theme
@@ -86,7 +88,8 @@ def _weekly_chart(weeks: Sequence[Week], theme: Theme) -> list[str]:
     return out
 
 
-def render_overview(profile: GitHubProfile, theme: Theme, today: date) -> str:
+def render_overview(profile: GitHubProfile, theme: Theme, today: date, character: str | None = None) -> str:
+    """`character` is the cut-out's data URI; with it, the plush peeks over the card's top edge."""
     joined = date.fromisoformat(profile.created_at[:10])
     tiles = overview_tiles(profile, today.year)
     body = [
@@ -97,7 +100,13 @@ def render_overview(profile: GitHubProfile, theme: Theme, today: date) -> str:
         *_weekly_chart(profile.past_year_weeks, theme),
     ]
     desc = "; ".join(f"{t.label}: {t.value}{t.unit} {t.sub}".strip() for t in tiles)
-    return card(OVERVIEW_W, OVERVIEW_H, theme, f"{profile.name} on GitHub", desc, body)
+    title = f"{profile.name} on GitHub"
+    if character is None:
+        return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body)
+    # Centred over the last tile, opposite the name.
+    centre_x = PAD + (len(tiles) - 0.5) * (OVERVIEW_W - 2 * PAD) / len(tiles)
+    return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body, margin_top=PEEK_H,
+                behind=[render_peek(centre_x, PEEK_H, character)], extra_css=PEEK_CSS)
 
 
 # ---------------------------------------------------------------- languages --
@@ -126,26 +135,41 @@ def render_languages(shares: Sequence[tuple[str, float]], theme: Theme) -> str:
                 margin_right=CARD_GAP // 2, margin_top=CARD_GAP - BASELINE_GAP)
 
 
-# ---------------------------------------------------------------- leetcode ---
+# ---------------------------------------------------------- problem solving ---
 
-def render_leetcode(stats: LeetCodeStats, theme: Theme) -> str:
+SOLVING_ROWS, SOLVING_ROW_Y, SOLVING_ROW_STEP = 5, 76, 19
+
+
+def solving_rows(stats: SolvingStats, limit: int = SOLVING_ROWS) -> list[tuple[str, str, int]]:
+    """(key, name, solved) rows, most solved first; past `limit` the tail folds into "Other"."""
+    rows = [(p.key, p.name, p.solved) for p in stats.platforms]
+    if len(rows) <= limit:
+        return rows
+    # "_other" cannot clash with a real platform id (ids are plain words like "leetcode").
+    return rows[: limit - 1] + [("_other", "Other", sum(r[2] for r in rows[limit - 1:]))]
+
+
+def render_solving(stats: SolvingStats, theme: Theme) -> str:
     inner = SMALL_W - 2 * SMALL_PAD
     right = SMALL_W - SMALL_PAD
+    rows = solving_rows(stats)
+    colour = {key: theme.platforms.get(key, theme.other) for key, _, _ in rows}
+    count = len(stats.platforms)
+    across = f"across {count} platform" + ("" if count == 1 else "s")
     body = [
-        text(SMALL_PAD, 50, "LeetCode", size=16, fill=theme.text, weight=600),
-        text(right, 50, esc("@" + clip(stats.username, HANDLE_LIMIT)), size=12, fill=theme.muted, anchor="end"),
-        text(SMALL_PAD, 120, compact(stats.solved), size=40, fill=theme.text, weight=600),
-        text(SMALL_PAD, 142, "problems solved", size=12.5, fill=theme.muted),
+        text(SMALL_PAD, 50, "Problem solving", size=16, fill=theme.text, weight=600),
+        text(right, 50, "on Codolio", size=12, fill=theme.muted, anchor="end"),
+        text(SMALL_PAD, 114, compact(stats.total), size=40, fill=theme.text, weight=600),
+        text(SMALL_PAD, 136, "questions solved", size=12.5, fill=theme.muted),
+        text(SMALL_PAD, 153, across, size=12.5, fill=theme.muted),
     ]
-    for i, (level, colour) in enumerate(zip(stats.by_difficulty, theme.difficulty)):
-        y = ROW_Y + i * ROW_STEP
-        body.append(f'<circle cx="{195}" cy="{y - 4.5}" r="5" fill="{colour}"/>')
-        body.append(text(208, y, esc(level.name), size=13, fill=theme.text))
-        value = tspan(f"{level.solved:,}", weight=600) + tspan(f" / {level.total:,}", size=12, fill=theme.muted)
-        body.append(text(right, y, value, size=13, fill=theme.text, anchor="end", cls="num"))
-    solved = max(stats.solved, 1)
-    parts = [(d.solved / solved, c) for d, c in zip(stats.by_difficulty, theme.difficulty)]
-    body.append(segmented_bar(SMALL_PAD, BAR_Y, inner, 8, parts, "lcbar"))
-    desc = f"{stats.solved} solved; " + ", ".join(f"{d.name} {d.solved} of {d.total}" for d in stats.by_difficulty)
-    return card(SMALL_W, SMALL_H, theme, f"LeetCode {stats.username}", desc, body,
+    for i, (key, name, solved) in enumerate(rows):
+        y = SOLVING_ROW_Y + i * SOLVING_ROW_STEP
+        body.append(f'<circle cx="195" cy="{y - 4.5}" r="5" fill="{colour[key]}"/>')
+        body.append(text(208, y, esc(name), size=12.5, fill=theme.text))
+        body.append(text(right, y, f"{solved:,}", size=12.5, fill=theme.text, weight=600, anchor="end", cls="num"))
+    total = max(stats.total, 1)
+    body.append(segmented_bar(SMALL_PAD, BAR_Y, inner, 8, [(r[2] / total, colour[r[0]]) for r in rows], "solvebar"))
+    desc = f"{stats.total} questions solved {across}: " + ", ".join(f"{r[1]} {r[2]}" for r in rows)
+    return card(SMALL_W, SMALL_H, theme, "Problem solving across coding platforms", desc, body,
                 margin_left=CARD_GAP // 2, margin_top=CARD_GAP - BASELINE_GAP)

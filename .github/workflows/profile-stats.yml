@@ -26,16 +26,22 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Test
+        id: test
         run: python3 -m unittest discover -s scripts/tests
 
       - name: Build cards
+        id: build
         run: python3 scripts/build_stats.py
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_LOGIN: ${{ github.repository_owner }}
           LEETCODE_USER: hp078
+          CODOLIO_USER: hp-078
 
+      # Runs even when the build exits non-zero: one failing source must not hold back
+      # cards that did refresh (failed sources leave their files untouched).
       - name: Commit changed cards
+        if: ${{ !cancelled() && steps.test.outcome == 'success' && steps.build.outcome != 'skipped' }}
         run: |
           git add assets/stats
           if git diff --cached --quiet; then
