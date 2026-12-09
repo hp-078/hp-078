@@ -11,10 +11,12 @@ from xml.dom import minidom
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from build_stats import write_if_changed  # noqa: E402
-from cards import OVERVIEW_W, PAD, overview_tiles, render_languages, render_overview, render_solving, solving_rows  # noqa: E402
+from cards import (OVERVIEW_W, PAD, SMALL_PAD, overview_tiles, render_languages, render_npm, render_overview,  # noqa: E402
+                   render_solving, solving_rows)
 from character import BUBBLE_H, BUBBLE_W, GREETING, SIT_H, TAIL_W, Character  # noqa: E402
 from codolio_data import Platform, SolvingStats  # noqa: E402
 from gh_data import GitHubProfile, Repo, Week  # noqa: E402
+from npm_data import NpmTotal  # noqa: E402
 from theme import THEMES  # noqa: E402
 
 TODAY = date(2026, 12, 9)
@@ -38,6 +40,8 @@ SOLVING = SolvingStats("hp-078", (Platform("leetcode", "LeetCode", 238), Platfor
                                   Platform("codechef", "CodeChef", 26), Platform("geeksforgeeks", "GeeksforGeeks", 18),
                                   Platform("codeforces", "Codeforces", 2)))
 
+NPM = NpmTotal("easegit-cli", 1660)
+
 
 def parse(svg):
     return minidom.parseString(svg.encode("utf-8"))
@@ -56,6 +60,7 @@ class CardRenderTests(unittest.TestCase):
                 parse(render_overview(profile(), theme, TODAY, CHARACTER))
                 parse(render_languages([("JavaScript", 0.7), ("TypeScript", 0.25), ("Other", 0.05)], theme))
                 parse(render_solving(SOLVING, theme))
+                parse(render_npm(NPM, theme))
 
     def test_text_from_the_api_is_escaped(self):
         svg = render_overview(profile(name='<script>alert("x")</script>'), THEMES[0], TODAY)
@@ -98,6 +103,23 @@ class CardRenderTests(unittest.TestCase):
         tiles = {t.label: t for t in overview_tiles(profile(days=one_day, stars=1), 2026)}
         self.assertEqual(tiles["Longest streak"].unit, " day")
         self.assertEqual(tiles["Public repos"].sub, "1 star")
+
+
+class NpmCardTests(unittest.TestCase):
+    def test_spans_the_overview_width_and_states_only_the_total(self):
+        svg = render_npm(NPM, THEMES[0])
+        self.assertEqual(size(svg)[0], size(render_overview(profile(), THEMES[0], TODAY))[0])
+        self.assertIn(">1,660<", svg)
+        self.assertIn("easegit-cli: 1,660 total downloads on npm", svg)
+        self.assertNotIn("week", svg.lower())
+
+    def test_text_lines_up_with_the_small_cards_above(self):
+        svg = render_npm(NPM, THEMES[0])
+        self.assertIn(f'<text x="{SMALL_PAD:.1f}" y="62.0"', svg)  # under "Languages"
+        self.assertIn(f'<text x="{OVERVIEW_W - SMALL_PAD:.1f}" y="62.0"', svg)  # under the Codolio counts
+
+    def test_large_totals_keep_their_digits_grouped(self):
+        self.assertIn(">1,234,567<", render_npm(NpmTotal("easegit-cli", 1234567), THEMES[1]))
 
 
 class CharacterTests(unittest.TestCase):
@@ -151,7 +173,8 @@ class CharacterTests(unittest.TestCase):
         self.assertAlmostEqual(shadow_y, figure_y - offset_y * 0.5, delta=0.06)
 
     def test_ids_are_unique_within_each_card(self):
-        for svg in (self.seated, render_solving(SOLVING, THEMES[1]), render_languages([("Python", 1.0)], THEMES[1])):
+        for svg in (self.seated, render_solving(SOLVING, THEMES[1]), render_languages([("Python", 1.0)], THEMES[1]),
+                    render_npm(NPM, THEMES[1])):
             ids = re.findall(r' id="([^"]+)"', svg)
             self.assertEqual(len(ids), len(set(ids)), ids)
 

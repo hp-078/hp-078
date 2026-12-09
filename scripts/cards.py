@@ -9,6 +9,7 @@ from character import CSS as CHARACTER_CSS
 from character import SIT_H, Character, render_sitting
 from gh_data import GitHubProfile, Week
 from codolio_data import SolvingStats
+from npm_data import NpmTotal
 from metrics import MONTHS, active_days, compact, format_range, month_ticks, streaks
 from svg import BAR_GAP, card, clip, column, esc, icon, segmented_bar, text, tspan
 from theme import Theme
@@ -19,6 +20,7 @@ PAD = 36
 SMALL_PAD = 30
 CARD_GAP = OVERVIEW_W - 2 * SMALL_W  # between the two small cards, and below the overview
 BASELINE_GAP = 6  # the line box already leaves this much below the overview image
+NPM_H = 84  # the slim full-width npm card
 NAME_LIMIT, HANDLE_LIMIT = 40, 24
 ROW_Y, ROW_STEP, BAR_Y = 92, 26, 170  # shared by both small cards so they line up
 
@@ -148,6 +150,24 @@ def solving_rows(stats: SolvingStats, limit: int = SOLVING_ROWS) -> list[tuple[s
         return rows
     # "_other" cannot clash with a real platform id (ids are plain words like "leetcode").
     return rows[: limit - 1] + [("_other", "Other", sum(r[2] for r in rows[limit - 1:]))]
+
+
+def render_npm(total: NpmTotal, theme: Theme) -> str:
+    """A slim full-width card under the two small ones: the package on the left, its total
+    downloads on the right, set like the overview's tiles (small label over a big value).
+    It takes the small cards' padding, so its text lines up with theirs right above it."""
+    left, right = SMALL_PAD, OVERVIEW_W - SMALL_PAD
+    downloads = f"{total.downloads:,}"
+    body = [
+        icon("package", left, 22, 14, theme.muted),
+        text(left + 20, 33.5, "npm package", size=12.5, fill=theme.muted),
+        text(left, 62, esc(clip(total.package, NAME_LIMIT)), size=20, fill=theme.text, weight=600),
+        text(right, 33.5, "total downloads", size=12.5, fill=theme.muted, anchor="end"),
+        text(right, 62, downloads, size=26, fill=theme.text, weight=600, anchor="end", cls="num"),
+    ]
+    return card(OVERVIEW_W, NPM_H, theme, f"{total.package} on npm",
+                f"{total.package}: {downloads} total downloads on npm", body,
+                margin_top=CARD_GAP - BASELINE_GAP)
 
 
 def render_solving(stats: SolvingStats, theme: Theme) -> str:

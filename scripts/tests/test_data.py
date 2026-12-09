@@ -6,11 +6,13 @@ import os
 import sys
 import unittest
 import urllib.error
+from datetime import date, timedelta
 from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import codolio_data  # noqa: E402
+import npm_data  # noqa: E402
 import gh_data  # noqa: E402
 import lc_data  # noqa: E402
 import net  # noqa: E402
@@ -172,6 +174,75 @@ class CodolioParsingTests(unittest.TestCase):
         stats = codolio_data.SolvingStats("x", ())
         self.assertEqual(codolio_data.with_live_count(stats, "leetcode", 5).total, 5)
         self.assertEqual(codolio_data.with_live_count(stats, "leetcode", 0).platforms, ())
+
+
+class NpmTotalTests(unittest.TestCase):
+    TODAY = date(2026, 12, 9)
+    FIRST = date(2015, 1, 10)  # npm's download counts begin here
+    POINT = "https://api.npmjs.org/downloads/point/"
+
+    def fetch(self, answer=lambda url: {"downloads": 1}, package="easegit-cli", today=TODAY):
+        urls = []
+
+        def get_json(url, timeout):
+            urls.append(url)
+            return answer(url)
+
+        with mock.patch.object(npm_data, "get_json", side_effect=get_json):
+            return npm_data.fetch_npm_total(package, today), urls
+
+    def spans(self, urls):
+        pairs = [url.removeprefix(self.POINT).split("/")[0].split(":") for url in urls]
+        return [(date.fromisoformat(a), date.fromisoformat(b)) for a, b in pairs]
+
+    def test_every_day_npm_has_counted_is_summed_once(self):
+        total, urls = self.fetch()
+        spans = self.spans(urls)
+        self.assertEqual((total.package, total.downloads), ("easegit-cli", len(urls)))
+        self.assertEqual((spans[0][0], spans[-1][1]), (self.FIRST, self.TODAY))
+        for (_, end), (start, _) in zip(spans, spans[1:]):
+            self.assertEqual(start - end, timedelta(days=1))  # no gap, no overlap
+        self.assertTrue(all(end - start < timedelta(days=365) for start, end in spans))  # npm allows 18 months
+        self.assertTrue(all(url.endswith("/easegit-cli") for url in urls))
+
+    def test_window_edges(self):
+        for days, requests in ((0, 1), (364, 1), (365, 2), (366, 2), (729, 2), (730, 3)):
+            with self.subTest(days=days):
+                _, urls = self.fetch(today=self.FIRST + timedelta(days=days))
+                self.assertEqual(len(urls), requests)
+                self.assertEqual(self.spans(urls)[-1][1], self.FIRST + timedelta(days=days))
+
+    def test_scoped_packages_keep_their_scope_in_the_path(self):
+        _, urls = self.fetch(package="@hp/tool", today=self.FIRST)
+        self.assertEqual(urls, [self.POINT + "2015-01-10:2015-01-10/@hp/tool"])
+
+    def test_names_npm_allows_are_accepted(self):
+        for name in ("easegit-cli", "@hp/tool", "a.b_c~d", "-x", "x" * 214):
+            with self.subTest(name=name):
+                self.assertEqual(self.fetch(package=name, today=self.FIRST)[0].package, name)
+
+    def test_a_malformed_name_is_refused_before_any_request(self):
+        for bad in ("", "Easegit", "../etc", "a b", "@scope/", "x?y=1", ".dot", "_under", "easegit-cli\n", "x" * 215):
+            with self.subTest(bad=bad), mock.patch.object(npm_data, "get_json") as get:
+                with self.assertRaises(FetchError):
+                    npm_data.fetch_npm_total(bad, self.TODAY)
+                get.assert_not_called()
+
+    def test_unexpected_answers_fail_without_echoing_them(self):
+        for answer in ({"downloads": -1}, {"downloads": True}, {"downloads": 1.5},
+                       {"downloads": "someone@example.test"}, {"error": "package not found"}, [], None):
+            with self.subTest(answer=answer), self.assertRaises(FetchError) as caught:
+                self.fetch(lambda url, answer=answer: answer)
+            self.assertNotIn("someone@example.test", str(caught.exception))
+
+    def test_a_failure_part_way_gives_no_total_at_all(self):
+        def answer(url):
+            if "/point/2016-" in url:  # the second window
+                raise FetchError("npm is down")
+            return {"downloads": 5}
+
+        with self.assertRaises(FetchError):
+            self.fetch(answer)
 
 
 class PaginationGuardTests(unittest.TestCase):

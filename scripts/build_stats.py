@@ -1,10 +1,10 @@
 """Build the profile stat cards into assets/stats/ (light + dark variant of each).
 
-Env: GITHUB_TOKEN (required), GH_LOGIN, LEETCODE_USER, CODOLIO_USER, OUT_DIR.
+Env: GITHUB_TOKEN (required), GH_LOGIN, LEETCODE_USER, CODOLIO_USER, NPM_PACKAGE, OUT_DIR.
 Each source fails on its own: a failing Codolio fetch keeps the previous problem-solving
-cards (a failing LeetCode fetch only loses the live LeetCode top-up); a failing GitHub
-fetch or missing token keeps the overview and language cards and exits non-zero, after
-the problem-solving cards are still refreshed.
+cards (a failing LeetCode fetch only loses the live LeetCode top-up), a failing npm fetch
+keeps the previous npm cards, and a failing GitHub fetch or missing token keeps the
+overview and language cards and exits non-zero once the other cards are refreshed.
 """
 from __future__ import annotations
 
@@ -14,12 +14,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from cards import render_languages, render_overview, render_solving
+from cards import render_languages, render_npm, render_overview, render_solving
 from character import load_character
 from codolio_data import fetch_codolio, with_live_count
 from gh_data import fetch_github
 from lc_data import fetch_leetcode
 from metrics import language_shares
+from npm_data import fetch_npm_total
 from net import FetchError
 from theme import EXCLUDED_LANGUAGES, LIGHT, THEMES
 
@@ -75,6 +76,16 @@ def build_github(out_dir: Path, login: str, token: str) -> int:
     return changed + render_all(out_dir, "languages", lambda t: render_languages(shares, t))
 
 
+def build_npm(out_dir: Path, package: str) -> int:
+    """Total downloads of the owner's npm package, summed over every day npm has counted."""
+    try:
+        total = fetch_npm_total(package, datetime.now(timezone.utc).date())
+    except FetchError as exc:
+        LOG.warning("npm fetch failed, previous npm cards kept: %s", exc)
+        return 0
+    return render_all(out_dir, "npm", lambda t: render_npm(total, t))
+
+
 def main() -> int:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     token = os.environ.get("GITHUB_TOKEN", "").strip()
@@ -91,6 +102,7 @@ def main() -> int:
             status = 1
     changed += build_solving(out_dir, os.environ.get("CODOLIO_USER", "hp-078"),
                              os.environ.get("LEETCODE_USER", "hp078"))
+    changed += build_npm(out_dir, os.environ.get("NPM_PACKAGE", "easegit-cli"))
     LOG.info("%d card file(s) updated in %s", changed, out_dir)
     return status
 

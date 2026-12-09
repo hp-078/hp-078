@@ -37,6 +37,7 @@ jobs:
           GH_LOGIN: ${{ github.repository_owner }}
           LEETCODE_USER: hp078
           CODOLIO_USER: hp-078
+          NPM_PACKAGE: easegit-cli
 
       # Runs even when the build exits non-zero: one failing source must not hold back
       # cards that did refresh (failed sources leave their files untouched).
