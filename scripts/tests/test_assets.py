@@ -8,6 +8,7 @@ from pathlib import Path
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import fonts  # noqa: E402
+from cards import CONTACT_TEXT, CONTACTS  # noqa: E402
 from character import ASSET_DIR, ASSET_H, ASSET_W, LAYERS, load_character, webp_size  # noqa: E402
 
 
@@ -80,3 +81,44 @@ class FontTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+class ReadmeTests(unittest.TestCase):
+    def setUp(self):
+        self.readme = (ROOT / "README.md").read_text(encoding="utf-8")
+
+    def test_no_blank_line_inside_the_centred_block(self):
+        # GitHub drops <picture> tags that follow a blank line inside the HTML block.
+        block = self.readme[self.readme.index("<div"):self.readme.index("</div>")]
+        self.assertNotIn("\n\n", block)
+
+    def test_every_image_the_readme_shows_exists(self):
+        import re
+        paths = re.findall(r'(?:src|srcset)="\./([^"]+)"', self.readme)
+        self.assertGreater(len(paths), 0)
+        for path in paths:
+            self.assertTrue((ROOT / path).is_file(), path)
+
+
+def _font_tools():
+    try:
+        import brotli  # noqa: F401  (woff2 decoding)
+        from fontTools.ttLib import TTFont
+        return TTFont
+    except ImportError:
+        return None
+
+
+@unittest.skipIf(_font_tools() is None, "fontTools + brotli not installed (dev-only check)")
+class LabelWidthTests(unittest.TestCase):
+    def test_button_label_widths_match_the_embedded_font(self):
+        import io
+        font = _font_tools()(io.BytesIO((fonts.FONT_DIR / "card-semibold.woff2").read_bytes()))
+        cmap, hmtx, units = font.getBestCmap(), font["hmtx"], font["head"].unitsPerEm
+        for contact in CONTACTS:
+            measured = sum(hmtx[cmap[ord(c)]][0] for c in contact.label) * CONTACT_TEXT / units
+            self.assertAlmostEqual(contact.label_w, measured, delta=0.1, msg=contact.label)
+

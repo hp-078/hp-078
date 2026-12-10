@@ -11,10 +11,12 @@ from xml.dom import minidom
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from build_stats import write_if_changed  # noqa: E402
-from cards import (OVERVIEW_W, PAD, SMALL_PAD, overview_tiles, render_languages, render_npm, render_overview,  # noqa: E402
-                   render_solving, solving_rows)
+from cards import (CONTACT_H, CONTACT_MARGIN, CONTACT_W, CONTACTS, OVERVIEW_W, PAD, SMALL_PAD,  # noqa: E402
+                   overview_tiles, render_contact, render_languages, render_npm, render_overview, render_solving,
+                   solving_rows)
 from character import BUBBLE_H, BUBBLE_W, GREETING, SIT_H, TAIL_W, Character  # noqa: E402
 from codolio_data import Platform, SolvingStats  # noqa: E402
+from svg import tspan  # noqa: E402
 from gh_data import GitHubProfile, Repo, Week  # noqa: E402
 from npm_data import NpmTotal  # noqa: E402
 from theme import THEMES  # noqa: E402
@@ -41,6 +43,8 @@ SOLVING = SolvingStats("hp-078", (Platform("leetcode", "LeetCode", 238), Platfor
                                   Platform("codeforces", "Codeforces", 2)))
 
 NPM = NpmTotal("easegit-cli", 1660)
+TAGLINE = "Automatic checkpoints before Git can hurt you"
+HEADLINE = "Full-stack developer · TypeScript, Python & AI automation"
 
 
 def parse(svg):
@@ -60,7 +64,10 @@ class CardRenderTests(unittest.TestCase):
                 parse(render_overview(profile(), theme, TODAY, CHARACTER))
                 parse(render_languages([("JavaScript", 0.7), ("TypeScript", 0.25), ("Other", 0.05)], theme))
                 parse(render_solving(SOLVING, theme))
-                parse(render_npm(NPM, theme))
+                parse(render_npm(NPM, theme, tagline=TAGLINE))
+                parse(render_overview(profile(), theme, TODAY, CHARACTER, headline=HEADLINE))
+                for contact in CONTACTS:
+                    parse(render_contact(contact, theme))
 
     def test_text_from_the_api_is_escaped(self):
         svg = render_overview(profile(name='<script>alert("x")</script>'), THEMES[0], TODAY)
@@ -104,22 +111,104 @@ class CardRenderTests(unittest.TestCase):
         self.assertEqual(tiles["Longest streak"].unit, " day")
         self.assertEqual(tiles["Public repos"].sub, "1 star")
 
+    def test_contributions_count_from_the_month_the_account_was_made(self):
+        tiles = {t.label: t for t in overview_tiles(profile(), 2026)}
+        self.assertEqual(tiles["Contributions"].sub, "since Sep 2024")
 
-class NpmCardTests(unittest.TestCase):
+
+class HeadlineTests(unittest.TestCase):
+    def test_headline_sits_under_the_name_with_the_handle_beside_the_name(self):
+        svg = render_overview(profile(), THEMES[0], TODAY, CHARACTER, headline=HEADLINE)
+        self.assertIn(">Full-stack developer · TypeScript, Python &amp; AI automation<", svg)
+        self.assertRegex(svg, r">Harsh Pipaliya<tspan [^>]*>@hp-078</tspan></text>")
+        self.assertNotIn("on GitHub since", svg)
+
+    def test_screen_readers_hear_the_headline_first(self):
+        svg = render_overview(profile(), THEMES[1], TODAY, headline=HEADLINE)
+        self.assertIn('<desc id="desc">Full-stack developer · TypeScript, Python &amp; AI automation. Contributions', svg)
+
+    def test_the_card_keeps_its_size_with_or_without_a_headline(self):
+        self.assertEqual(size(render_overview(profile(), THEMES[0], TODAY, CHARACTER, headline=HEADLINE)),
+                         size(render_overview(profile(), THEMES[0], TODAY, CHARACTER)))
+
+    def test_no_headline_leaves_no_empty_line(self):
+        svg = render_overview(profile(), THEMES[0], TODAY)
+        self.assertNotIn(f'<text x="{PAD:.1f}" y="82.0"', svg)
+        self.assertIn('<desc id="desc">Contributions', svg)
+
+    def test_a_headline_ending_in_a_full_stop_is_not_doubled(self):
+        svg = render_overview(profile(), THEMES[0], TODAY, headline="I build tools.")
+        self.assertIn('<desc id="desc">I build tools. Contributions', svg)
+
+    def test_a_zero_offset_is_still_written(self):
+        self.assertEqual(tspan("x", dx=0), '<tspan dx="0">x</tspan>')
+
+    def test_a_long_headline_is_clipped(self):
+        svg = render_overview(profile(), THEMES[0], TODAY, headline="x" * 200)
+        self.assertIn("…", svg)
+        self.assertNotIn("x" * 100, svg)
+
+
+class FeaturedProjectTests(unittest.TestCase):
     def test_spans_the_overview_width_and_states_only_the_total(self):
-        svg = render_npm(NPM, THEMES[0])
+        svg = render_npm(NPM, THEMES[0], tagline=TAGLINE)
         self.assertEqual(size(svg)[0], size(render_overview(profile(), THEMES[0], TODAY))[0])
-        self.assertIn(">1,660<", svg)
-        self.assertIn("easegit-cli: 1,660 total downloads on npm", svg)
+        for visible in (">Featured project<", ">easegit-cli<", f">{TAGLINE}<", ">total downloads<", ">1,660<", ">on npm<"):
+            self.assertIn(visible, svg)
+        self.assertIn(f'<desc id="desc">easegit-cli: {TAGLINE}. 1,660 total downloads on npm</desc>', svg)
         self.assertNotIn("week", svg.lower())
 
+    def test_no_tagline_leaves_no_empty_row(self):
+        svg = render_npm(NPM, THEMES[0], tagline="")
+        self.assertNotRegex(svg, r"<text [^>]*></text>")
+        self.assertIn('<desc id="desc">easegit-cli: 1,660 total downloads on npm</desc>', svg)
+        self.assertLess(size(svg)[1], size(render_npm(NPM, THEMES[0], tagline=TAGLINE))[1])
+
+    def test_a_long_tagline_is_clipped(self):
+        svg = render_npm(NPM, THEMES[0], tagline="y" * 200)
+        self.assertIn("…", svg)
+        self.assertNotIn("y" * 100, svg)
+
     def test_text_lines_up_with_the_small_cards_above(self):
-        svg = render_npm(NPM, THEMES[0])
+        svg = render_npm(NPM, THEMES[0], tagline=TAGLINE)
         self.assertIn(f'<text x="{SMALL_PAD:.1f}" y="62.0"', svg)  # under "Languages"
         self.assertIn(f'<text x="{OVERVIEW_W - SMALL_PAD:.1f}" y="62.0"', svg)  # under the Codolio counts
 
     def test_large_totals_keep_their_digits_grouped(self):
-        self.assertIn(">1,234,567<", render_npm(NpmTotal("easegit-cli", 1234567), THEMES[1]))
+        self.assertIn(">1,234,567<", render_npm(NpmTotal("easegit-cli", 1234567), THEMES[1], tagline=TAGLINE))
+
+
+class ContactButtonTests(unittest.TestCase):
+    def test_buttons_are_linkedin_then_email(self):
+        self.assertEqual([(c.key, c.label) for c in CONTACTS], [("linkedin", "LinkedIn"), ("email", "Email")])
+
+    def test_each_button_is_a_felt_pill_with_its_label(self):
+        for contact in CONTACTS:
+            for theme in THEMES:
+                with self.subTest(contact=contact.key, theme=theme.name):
+                    svg = render_contact(contact, theme)
+                    self.assertIn(f">{contact.label}<", svg)
+                    self.assertEqual(size(svg)[0], CONTACT_W + 2 * CONTACT_MARGIN)
+
+    def test_icon_and_label_are_centred_together(self):
+        for contact in CONTACTS:
+            with self.subTest(contact=contact.key):
+                svg = render_contact(contact, THEMES[0])
+                icon_x = float(re.search(r'<svg x="([\d.]+)" y=', svg).group(1))
+                label_x = float(re.search(r'<text x="([\d.]+)"', svg).group(1))
+                self.assertAlmostEqual(icon_x, CONTACT_W - (label_x + contact.label_w), delta=0.6)
+
+    def test_every_rounded_corner_fits_its_shape(self):
+        # SVG clamps an oversized rx/ry pair independently, which would leave the ends oval.
+        for svg in (render_contact(CONTACTS[0], THEMES[0]), render_npm(NPM, THEMES[0], tagline=TAGLINE)):
+            for rect in parse(svg).getElementsByTagName("rect"):
+                if rect.getAttribute("rx"):
+                    self.assertLessEqual(2 * float(rect.getAttribute("rx")), float(rect.getAttribute("height")))
+
+    def test_no_address_is_drawn_on_the_button(self):
+        for contact in CONTACTS:
+            drawn = re.sub(r"data:[^)\"]+", "", render_contact(contact, THEMES[0]))
+            self.assertNotRegex(drawn, r"[\w.+-]+@[\w-]+\.\w+")  # no e-mail address anywhere
 
 
 class CharacterTests(unittest.TestCase):
@@ -174,7 +263,7 @@ class CharacterTests(unittest.TestCase):
 
     def test_ids_are_unique_within_each_card(self):
         for svg in (self.seated, render_solving(SOLVING, THEMES[1]), render_languages([("Python", 1.0)], THEMES[1]),
-                    render_npm(NPM, THEMES[1])):
+                    render_npm(NPM, THEMES[1], tagline=TAGLINE), render_contact(CONTACTS[0], THEMES[1])):
             ids = re.findall(r' id="([^"]+)"', svg)
             self.assertEqual(len(ids), len(set(ids)), ids)
 

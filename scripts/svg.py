@@ -32,10 +32,10 @@ def text(x: float, y: float, content: str, *, size: float, fill: str, weight: in
             f'fill="{fill}" text-anchor="{anchor}"{klass}>{content}</text>')
 
 
-def tspan(content: str, *, size: float | None = None, fill: str | None = None, weight: int | None = None) -> str:
-    attrs = "".join(
-        f' {name}="{value}"' for name, value in (("font-size", size), ("fill", fill), ("font-weight", weight)) if value
-    )
+def tspan(content: str, *, size: float | None = None, fill: str | None = None, weight: int | None = None,
+          dx: float | None = None) -> str:
+    pairs = (("dx", dx), ("font-size", size), ("fill", fill), ("font-weight", weight))
+    attrs = "".join(f' {name}="{value}"' for name, value in pairs if value is not None)
     return f"<tspan{attrs}>{esc(content)}</tspan>"
 
 
@@ -70,7 +70,7 @@ def segmented_bar(x: float, y: float, width: float, height: float,
 
 def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Sequence[str],
          margin_left: int = 0, margin_right: int = 0, margin_top: int = 0,
-         front: Sequence[str] = (), extra_css: str = "") -> str:
+         front: Sequence[str] = (), extra_css: str = "", radius: float = CARD_RADIUS) -> str:
     """A felt card: solid surface, faint felt grain, and a stitched seam inside the edge.
 
     The margins are transparent space around the card, so two half-width cards placed
@@ -79,6 +79,8 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
     on its top edge, feet over the front).
     """
     inner_w, inner_h = width - 2 * STITCH_INSET, height - 2 * STITCH_INSET
+    # SVG clamps rx and ry separately, so an oversized radius would leave a pill's ends oval.
+    outer_r, stitch_r = min(radius, (height - 1) / 2), min(radius - STITCH_INSET + 2, inner_h / 2)
     canvas_w, canvas_h = width + margin_left + margin_right, height + margin_top
     return "".join([
         f'<svg xmlns="http://www.w3.org/2000/svg" width="{canvas_w}" height="{canvas_h}" '
@@ -93,11 +95,11 @@ def card(width: int, height: int, theme: Theme, title: str, desc: str, body: Seq
         "</defs>",
         f"<style>{font_css()}text{{font-family:{FONT};}} .num{{font-variant-numeric:tabular-nums;}}{extra_css}</style>",
         f'<g transform="translate({margin_left} {margin_top})">',
-        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{CARD_RADIUS}" '
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{outer_r}" '
         f'fill="{theme.bg}" stroke="{theme.border}"/>',
-        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{CARD_RADIUS}" filter="url(#felt)"/>',
+        f'<rect x="0.5" y="0.5" width="{width - 1}" height="{height - 1}" rx="{outer_r}" filter="url(#felt)"/>',
         f'<rect x="{STITCH_INSET}" y="{STITCH_INSET}" width="{inner_w}" height="{inner_h}" '
-        f'rx="{CARD_RADIUS - STITCH_INSET + 2}" fill="none" stroke="{theme.stitch}" stroke-width="1.25" '
+        f'rx="{stitch_r}" fill="none" stroke="{theme.stitch}" stroke-width="1.25" '
         f'stroke-dasharray="5 4" stroke-linecap="round"/>',
         *body,
         "</g>",

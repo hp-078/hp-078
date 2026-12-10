@@ -1,6 +1,7 @@
 """Build the profile stat cards into assets/stats/ (light + dark variant of each).
 
-Env: GITHUB_TOKEN (required), GH_LOGIN, LEETCODE_USER, CODOLIO_USER, NPM_PACKAGE, OUT_DIR.
+Env: GITHUB_TOKEN (required), GH_LOGIN, LEETCODE_USER, CODOLIO_USER, NPM_PACKAGE, OUT_DIR;
+HEADLINE and NPM_TAGLINE override the texts below (an empty value drops the line).
 Each source fails on its own: a failing Codolio fetch keeps the previous problem-solving
 cards (a failing LeetCode fetch only loses the live LeetCode top-up), a failing npm fetch
 keeps the previous npm cards, and a failing GitHub fetch or missing token keeps the
@@ -14,7 +15,7 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
-from cards import render_languages, render_npm, render_overview, render_solving
+from cards import CONTACTS, render_contact, render_languages, render_npm, render_overview, render_solving
 from character import load_character
 from codolio_data import fetch_codolio, with_live_count
 from gh_data import fetch_github
@@ -59,7 +60,11 @@ def build_solving(out_dir: Path, codolio_user: str, leetcode_user: str) -> int:
     return render_all(out_dir, "solving", lambda t: render_solving(solving, t))
 
 
-def build_github(out_dir: Path, login: str, token: str) -> int:
+DEFAULT_HEADLINE = "Full-stack developer · TypeScript, Python & AI automation"
+DEFAULT_TAGLINE = "Automatic checkpoints before Git can hurt you"
+
+
+def build_github(out_dir: Path, login: str, token: str, headline: str) -> int:
     """Overview + languages. Raises FetchError, leaving both cards as they were."""
     profile = fetch_github(login, token)
     today = datetime.now(timezone.utc).date()
@@ -72,18 +77,23 @@ def build_github(out_dir: Path, login: str, token: str) -> int:
     character = load_character()
     if character is None:
         LOG.warning("Character layers missing, unreadable or resized; overview card drawn without him")
-    changed = render_all(out_dir, "overview", lambda t: render_overview(profile, t, today, character))
+    changed = render_all(out_dir, "overview", lambda t: render_overview(profile, t, today, character, headline))
     return changed + render_all(out_dir, "languages", lambda t: render_languages(shares, t))
 
 
-def build_npm(out_dir: Path, package: str) -> int:
+def build_npm(out_dir: Path, package: str, tagline: str) -> int:
     """Total downloads of the owner's npm package, summed over every day npm has counted."""
     try:
         total = fetch_npm_total(package, datetime.now(timezone.utc).date())
     except FetchError as exc:
         LOG.warning("npm fetch failed, previous npm cards kept: %s", exc)
         return 0
-    return render_all(out_dir, "npm", lambda t: render_npm(total, t))
+    return render_all(out_dir, "npm", lambda t: render_npm(total, t, tagline=tagline))
+
+
+def build_contacts(out_dir: Path) -> int:
+    """The contact buttons carry no data: drawn every run, written only when the drawing changed."""
+    return sum(render_all(out_dir, f"contact-{c.key}", lambda t, c=c: render_contact(c, t)) for c in CONTACTS)
 
 
 def main() -> int:
@@ -91,18 +101,21 @@ def main() -> int:
     token = os.environ.get("GITHUB_TOKEN", "").strip()
     out_dir = Path(os.environ.get("OUT_DIR", "assets/stats"))
     status, changed = 0, 0
+    changed += build_contacts(out_dir)  # no network: nothing later can keep them from being drawn
     if not token:
         LOG.error("GITHUB_TOKEN is not set; overview and language cards left as they were")
         status = 2
     else:
         try:
-            changed += build_github(out_dir, os.environ.get("GH_LOGIN", "hp-078"), token)
+            changed += build_github(out_dir, os.environ.get("GH_LOGIN", "hp-078"), token,
+                                    os.environ.get("HEADLINE", DEFAULT_HEADLINE).strip())
         except FetchError as exc:
             LOG.error("GitHub fetch failed, overview and language cards left as they were: %s", exc)
             status = 1
     changed += build_solving(out_dir, os.environ.get("CODOLIO_USER", "hp-078"),
                              os.environ.get("LEETCODE_USER", "hp078"))
-    changed += build_npm(out_dir, os.environ.get("NPM_PACKAGE", "easegit-cli"))
+    changed += build_npm(out_dir, os.environ.get("NPM_PACKAGE", "easegit-cli"),
+                         os.environ.get("NPM_TAGLINE", DEFAULT_TAGLINE).strip())
     LOG.info("%d card file(s) updated in %s", changed, out_dir)
     return status
 

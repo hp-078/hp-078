@@ -1,4 +1,4 @@
-"""The three cards. Pure functions: data + theme in, SVG text out."""
+"""The cards and contact buttons. Pure functions: data + theme in, SVG text out."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -20,8 +20,8 @@ PAD = 36
 SMALL_PAD = 30
 CARD_GAP = OVERVIEW_W - 2 * SMALL_W  # between the two small cards, and below the overview
 BASELINE_GAP = 6  # the line box already leaves this much below the overview image
-NPM_H = 84  # the slim full-width npm card
-NAME_LIMIT, HANDLE_LIMIT = 40, 24
+FEATURED_H, FEATURED_SLIM_H = 112, 84  # the full-width featured-project card, with and without a tagline
+NAME_LIMIT, HANDLE_LIMIT, HEADLINE_LIMIT, TAGLINE_LIMIT = 40, 24, 70, 70
 ROW_Y, ROW_STEP, BAR_Y = 92, 26, 170  # shared by both small cards so they line up
 
 
@@ -38,9 +38,11 @@ class Tile:
 
 def overview_tiles(profile: GitHubProfile, this_year: int) -> tuple[Tile, ...]:
     _, longest = streaks(profile.all_days)
+    joined = date.fromisoformat(profile.created_at[:10])
     stars = f"{profile.stars} star" + ("" if profile.stars == 1 else "s")
     return (
-        Tile("pulse", "Contributions", compact(profile.all_time_contributions), "", "all time"),
+        Tile("pulse", "Contributions", compact(profile.all_time_contributions), "",
+             f"since {MONTHS[joined.month - 1]} {joined.year}"),
         Tile("calendar", "Past year", compact(profile.past_year_contributions), "", "contributions"),
         Tile("git-commit", "Active days", compact(active_days(profile.past_year_days)), "", "in the past year"),
         Tile("flame", "Longest streak", str(longest.length), " days" if longest.length != 1 else " day",
@@ -90,18 +92,20 @@ def _weekly_chart(weeks: Sequence[Week], theme: Theme) -> list[str]:
     return out
 
 
-def render_overview(profile: GitHubProfile, theme: Theme, today: date, character: Character | None = None) -> str:
-    """With `character`, the plush sits on the card's top edge above the last tile."""
-    joined = date.fromisoformat(profile.created_at[:10])
+def render_overview(profile: GitHubProfile, theme: Theme, today: date, character: Character | None = None,
+                    headline: str = "") -> str:
+    """The name with the @handle beside it, the owner's one-line headline under it, then the
+    tiles and weekly chart. With `character`, the plush sits on the card's top edge above the
+    last tile."""
     tiles = overview_tiles(profile, today.year)
-    body = [
-        text(PAD, 58, esc(clip(profile.name, NAME_LIMIT)), size=22, fill=theme.text, weight=600),
-        text(PAD, 82, esc(f"@{profile.login} · on GitHub since {MONTHS[joined.month - 1]} {joined.year}"),
-             size=13, fill=theme.muted),
-        *_tiles(tiles, theme),
-        *_weekly_chart(profile.past_year_weeks, theme),
-    ]
-    desc = "; ".join(f"{t.label}: {t.value}{t.unit} {t.sub}".strip() for t in tiles)
+    handle = tspan(f"@{clip(profile.login, HANDLE_LIMIT)}", size=14, fill=theme.muted, weight=400, dx=10)
+    headline = clip(headline, HEADLINE_LIMIT)
+    body = [text(PAD, 58, esc(clip(profile.name, NAME_LIMIT)) + handle, size=22, fill=theme.text, weight=600)]
+    if headline:
+        body.append(text(PAD, 82, esc(headline), size=14, fill=theme.text))
+    body += [*_tiles(tiles, theme), *_weekly_chart(profile.past_year_weeks, theme)]
+    stats = "; ".join(f"{t.label}: {t.value}{t.unit} {t.sub}".strip() for t in tiles)
+    desc = f"{headline.rstrip('.')}. {stats}" if headline else stats
     title = f"{profile.name} on GitHub"
     if character is None:
         return card(OVERVIEW_W, OVERVIEW_H, theme, title, desc, body)
@@ -152,22 +156,60 @@ def solving_rows(stats: SolvingStats, limit: int = SOLVING_ROWS) -> list[tuple[s
     return rows[: limit - 1] + [("_other", "Other", sum(r[2] for r in rows[limit - 1:]))]
 
 
-def render_npm(total: NpmTotal, theme: Theme) -> str:
-    """A slim full-width card under the two small ones: the package on the left, its total
-    downloads on the right, set like the overview's tiles (small label over a big value).
-    It takes the small cards' padding, so its text lines up with theirs right above it."""
+def render_npm(total: NpmTotal, theme: Theme, *, tagline: str) -> str:
+    """The featured project, a full-width card under the two small ones: the npm package and
+    its own one-line tagline on the left, its total downloads on the right (small label over a
+    big value, as in the overview's tiles). It takes the small cards' padding, so its text
+    lines up with theirs right above it."""
     left, right = SMALL_PAD, OVERVIEW_W - SMALL_PAD
     downloads = f"{total.downloads:,}"
+    tagline = clip(tagline, TAGLINE_LIMIT)
     body = [
         icon("package", left, 22, 14, theme.muted),
-        text(left + 20, 33.5, "npm package", size=12.5, fill=theme.muted),
+        text(left + 20, 33.5, "Featured project", size=12.5, fill=theme.muted),
         text(left, 62, esc(clip(total.package, NAME_LIMIT)), size=20, fill=theme.text, weight=600),
         text(right, 33.5, "total downloads", size=12.5, fill=theme.muted, anchor="end"),
         text(right, 62, downloads, size=26, fill=theme.text, weight=600, anchor="end", cls="num"),
     ]
-    return card(OVERVIEW_W, NPM_H, theme, f"{total.package} on npm",
-                f"{total.package}: {downloads} total downloads on npm", body,
+    if tagline:
+        body += [text(left, 87, esc(tagline), size=13.5, fill=theme.muted),
+                 text(right, 87, "on npm", size=12.5, fill=theme.muted, anchor="end")]
+    about = f"{tagline.rstrip('.')}. " if tagline else ""
+    return card(OVERVIEW_W, FEATURED_H if tagline else FEATURED_SLIM_H, theme, f"Featured project: {total.package}",
+                f"{total.package}: {about}{downloads} total downloads on npm", body,
                 margin_top=CARD_GAP - BASELINE_GAP)
+
+
+# ---------------------------------------------------------------- contact ----
+
+CONTACT_W, CONTACT_H = 136, 44
+CONTACT_MARGIN = 5  # transparent space each side, so two buttons sit 10 px apart
+CONTACT_ICON, CONTACT_ICON_GAP, CONTACT_TEXT = 16, 8, 14
+
+
+@dataclass(frozen=True)
+class Contact:
+    key: str  # names the files: contact-<key>-<theme>.svg
+    label: str
+    icon: str
+    label_w: float  # the label's width in the card font at CONTACT_TEXT px semibold (measured with fontTools)
+
+
+CONTACTS = (Contact("linkedin", "LinkedIn", "linkedin", 57.1), Contact("email", "Email", "mail", 36.2))
+
+
+def render_contact(contact: Contact, theme: Theme) -> str:
+    """A felt pill: icon and label centred together. The README wraps it in its link, so the
+    address itself is never drawn."""
+    x = (CONTACT_W - (CONTACT_ICON + CONTACT_ICON_GAP + contact.label_w)) / 2
+    body = [
+        icon(contact.icon, x, (CONTACT_H - CONTACT_ICON) / 2, CONTACT_ICON, theme.text),
+        text(x + CONTACT_ICON + CONTACT_ICON_GAP, CONTACT_H / 2 + 5, contact.label,
+             size=CONTACT_TEXT, fill=theme.text, weight=600),
+    ]
+    return card(CONTACT_W, CONTACT_H, theme, contact.label, contact.label, body,
+                margin_left=CONTACT_MARGIN, margin_right=CONTACT_MARGIN, margin_top=CARD_GAP - BASELINE_GAP,
+                radius=CONTACT_H / 2)
 
 
 def render_solving(stats: SolvingStats, theme: Theme) -> str:
