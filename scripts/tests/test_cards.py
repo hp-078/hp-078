@@ -14,7 +14,8 @@ from build_stats import write_if_changed  # noqa: E402
 from cards import (CONTACT_H, CONTACT_MARGIN, CONTACT_W, CONTACTS, OVERVIEW_W, PAD, SMALL_PAD,  # noqa: E402
                    overview_tiles, render_contact, render_languages, render_npm, render_overview, render_solving,
                    solving_rows)
-from character import BUBBLE_H, BUBBLE_W, GREETING, SIT_H, TAIL_W, Character  # noqa: E402
+from character import (ANIMATED, ARRIVAL, ASSET_DIR, BUBBLE_H, BUBBLE_W, GREETING, HEAD_RISE, HOP, LAYERS,  # noqa: E402
+                       LOOP, RIG_FILE, SIT_H, TAIL_W, TRACKS, Character, _percent, headroom, keyframes, load_rig)
 from codolio_data import Platform, SolvingStats  # noqa: E402
 from svg import tspan  # noqa: E402
 from gh_data import GitHubProfile, Repo, Week  # noqa: E402
@@ -23,8 +24,7 @@ from theme import THEMES  # noqa: E402
 
 TODAY = date(2026, 12, 9)
 # Stand-ins (distinct so each layer can be traced); the real layers are tested in test_assets.
-CHARACTER = Character("data:image/webp;base64,Ym9keQ==", "data:image/webp;base64,YXJt",
-                      "data:image/webp;base64,c2xlZXZl")
+CHARACTER = Character(load_rig(ASSET_DIR / RIG_FILE), {name: f"data:image/webp;base64,layer-{name}=" for name in LAYERS})
 SEAT_CENTRE_X = PAD + 4.5 * (OVERVIEW_W - 2 * PAD) / 5  # over the fifth of five tiles
 
 
@@ -216,25 +216,68 @@ class CharacterTests(unittest.TestCase):
         self.plain = render_overview(profile(), THEMES[0], TODAY)
         self.seated = render_overview(profile(), THEMES[0], TODAY, CHARACTER)
 
-    def test_character_adds_room_above_the_card_and_animates_gently(self):
+    def rule(self, cls):
+        return re.search(r"\." + re.escape(cls) + r"\{[^}]*\}", self.seated).group(0)
+
+    def test_character_adds_room_above_the_card_and_every_motion_respects_reduced_motion(self):
         self.assertEqual(size(self.seated)[1], size(self.plain)[1] + SIT_H)
         self.assertEqual(size(self.seated)[0], size(self.plain)[0])
-        self.assertEqual(self.seated.count('class="lid"'), 2)
-        reduced = re.search(r"prefers-reduced-motion:reduce\)\{([^{]*)\{", self.seated).group(1)
-        for cls in (".breathe", ".lid", ".arm", ".hello"):
-            self.assertIn(cls, reduced)
+        reduced = re.search(r"prefers-reduced-motion:reduce\)\{([^{]*)\{animation:none\}", self.seated).group(1)
+        self.assertEqual(sorted(reduced.split(",")), sorted(f".{cls}" for cls in ANIMATED))
+        styles = self.seated[:self.seated.index("@media (prefers-reduced-motion")]
+        moving = re.findall(r"\.([\w-]+)\{[^}]*animation:", styles)
+        self.assertEqual(sorted(moving), sorted(ANIMATED))  # nothing animates that reduced motion does not stop
 
-    def test_wave_and_greeting_play_once_per_visit(self):
-        for cls in ("arm", "hello"):
-            rule = re.search(r"\." + cls + r"\{[^}]*\}", self.seated).group(0)
-            self.assertIn(" 1 both", rule)
-            self.assertNotIn("infinite", rule)
+    def test_every_moving_part_is_drawn_once(self):
+        for cls in ANIMATED:
+            self.assertEqual(self.seated.count(f'class="{cls}"'), 2 if cls == "lid" else 1, cls)
 
-    def test_greeting_is_hidden_without_animation_and_the_arm_rests_as_photographed(self):
+    def test_greeting_plays_once_and_the_rest_arrives_once_then_idles_forever(self):
+        hello = self.rule("hello")
+        self.assertIn(" 1 both", hello)
+        self.assertNotIn("infinite", hello)
+        for track in TRACKS:
+            runs = self.rule(track.cls).removeprefix(f".{track.cls}{{animation:").removesuffix("}").split(",")
+            if track.arrival:
+                self.assertEqual(runs.pop(0), f"{track.cls}-in {ARRIVAL:g}s {track.timing} 1")
+            # the loop starts when the arrival ends, so the two never fight over one part
+            self.assertEqual(runs, [f"{track.cls} {LOOP:g}s {track.timing} {ARRIVAL:g}s infinite"])
+
+    def test_every_track_starts_and_ends_at_rest_so_the_loop_has_no_jump(self):
+        for name in re.findall(r"@keyframes ([\w-]+)\{", self.seated):
+            if name in ("breathe", "blink", "hello"):
+                continue
+            body = re.search(r"@keyframes " + name + r"\{((?:[^{}]*\{[^{}]*\})*)\}", self.seated).group(1)
+            frames = re.findall(r"([\d.]+)%\{([^}]*)\}", body)
+            self.assertEqual((frames[0][0], frames[-1][0]), ("0", "100"), name)
+            self.assertEqual(frames[0][1], frames[-1][1], name)
+            self.assertNotRegex(frames[0][1], r"[1-9]", name)  # all zeros: as photographed
+
+    def test_steps_run_forward_and_stay_inside_their_clip(self):
+        for track in TRACKS:
+            for steps, total in ((track.arrival, ARRIVAL), (track.idle, LOOP)):
+                times = [step[0] for step in steps]
+                self.assertEqual(times, sorted(set(times)), track.cls)
+                self.assertTrue(all(0 <= t <= total for t in times), track.cls)
+                marks = [_percent(t, total) for t in times]
+                self.assertEqual(len(marks), len(set(marks)), track.cls)  # no two steps round to one keyframe
+
+    def test_he_never_jumps_out_of_the_space_above_the_card(self):
+        tracks = {track.cls: track.arrival + track.idle for track in TRACKS}
+        self.assertEqual(min(step[1] for step in tracks["hop"]), -HOP)  # what headroom() allows for
+        self.assertEqual(min(step[2] for step in tracks["head"]), -HEAD_RISE)
+        self.assertLessEqual(headroom(CHARACTER.rig), SIT_H)
+
+    def test_keyframes_pad_with_rest_and_trim_percentages(self):
+        made = keyframes("k", 8.0, ((2.0, 3, -1), (3.0, 0, 0)), lambda a, b: f"x:{a:g},{b:g}")
+        self.assertEqual(made, "@keyframes k{0%{x:0,0}25%{x:3,-1}37.5%{x:0,0}100%{x:0,0}}")
+        whole = keyframes("k", 8.0, ((0.0, 0), (8.0, 0)), lambda a: f"x:{a:g}")
+        self.assertEqual(whole, "@keyframes k{0%{x:0}100%{x:0}}")
+
+    def test_greeting_and_open_mouth_are_hidden_without_animation(self):
         self.assertIn(GREETING, self.seated)
         self.assertEqual(self.seated.count('<g class="hello" opacity="0">'), 1)  # no CSS: no bubble
-        self.assertRegex(self.seated, r"@keyframes wave\{0%\{transform:rotate\(0deg\)\}")
-        self.assertRegex(self.seated, r"100%\{transform:rotate\(0deg\)\}\}")
+        self.assertEqual(self.seated.count('<path class="talk" opacity="0"'), 1)  # and a closed smile
 
     def test_greeting_bubble_fits_the_empty_space_above_the_card(self):
         tip_x, tip_y = map(float, re.search(
@@ -247,12 +290,39 @@ class CharacterTests(unittest.TestCase):
         self.assertGreater(self.seated.index('<use href="#plush-body"/>'), card_surface)
         self.assertIn(f'translate({SEAT_CENTRE_X:.1f} {SIT_H:.1f}) scale', self.seated)  # seat on the edge
 
+    def test_pupils_are_under_the_head_that_masks_them_and_the_face_is_over_it(self):
+        order = [self.seated.index(CHARACTER.images[name]) for name in ("pupils", "head", "brows")]
+        self.assertEqual(order, sorted(order))
+        self.assertLess(self.seated.index("<ellipse"), order[0])  # the whites, behind the pupils
+        self.assertGreater(self.seated.index('class="lid"'), order[2])
+
+    def test_head_parts_turn_together_about_the_neck(self):
+        groups = {g.getAttribute("class"): g for g in parse(self.seated).getElementsByTagName("g")}
+        nx, ny = CHARACTER.rig.neck
+        self.assertEqual(groups["head"].parentNode.getAttribute("transform"), f"translate({nx} {ny})")
+
+        def inside(node, cls):
+            while node is not None and node.nodeType == node.ELEMENT_NODE:
+                if node.getAttribute("class") == cls:
+                    return True
+                node = node.parentNode
+            return False
+
+        within = [n.getAttribute("class") for tag in ("g", "path") for n in groups["head"].getElementsByTagName(tag)
+                  if n.getAttribute("class")]
+        self.assertEqual(sorted(within), ["brow", "lid", "lid", "look", "talk"])
+        for cls in ("arm", "kick-l", "kick-r"):
+            self.assertFalse(inside(groups[cls], "head"), cls)
+        for cls in ("head", "arm", "kick-l", "kick-r"):  # and all of him hops, sways and breathes as one
+            for outer in ("hop", "sway", "breathe"):
+                self.assertTrue(inside(groups[cls], outer), (cls, outer))
+
     def test_seat_shadow_falls_only_on_the_card(self):
         self.assertIn(f'<clipPath id="on-card"><rect x="0" y="{SIT_H}"', self.seated)
         self.assertIn('<g clip-path="url(#on-card)">', self.seated)
 
     def test_shadow_is_cast_from_exactly_where_the_figure_stands(self):
-        figure_x, figure_y = map(float, re.search(r'translate\(([\d.]+) ([\d.]+)\) scale\(0.5\)"><g class="breathe"',
+        figure_x, figure_y = map(float, re.search(r'translate\(([\d.]+) ([\d.]+)\) scale\(0.5\)"><g class="hop"',
                                                   self.seated).groups())
         offset_x, offset_y = map(float, re.search(r'translate\(-([\d.]+) -([\d.]+)\)">\s*<use href="#plush-body"/>',
                                                   self.seated).groups())
@@ -267,9 +337,9 @@ class CharacterTests(unittest.TestCase):
             ids = re.findall(r' id="([^"]+)"', svg)
             self.assertEqual(len(ids), len(set(ids)), ids)
 
-    def test_every_layer_is_embedded_once_per_role(self):
-        for uri in (CHARACTER.body, CHARACTER.arm, CHARACTER.sleeve):
-            self.assertEqual(self.seated.count(uri), 1)
+    def test_every_layer_is_embedded_exactly_once(self):
+        for name in LAYERS:
+            self.assertEqual(self.seated.count(CHARACTER.images[name]), 1, name)
 
     def test_no_character_means_no_greeting_or_extra_space(self):
         self.assertNotIn("plush-body", self.plain)

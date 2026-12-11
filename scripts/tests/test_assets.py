@@ -1,4 +1,6 @@
 """The committed character layers and font load, and bad files are refused, not embedded."""
+import copy
+import json
 import os
 import sys
 import tempfile
@@ -9,25 +11,48 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 import fonts  # noqa: E402
 from cards import CONTACT_TEXT, CONTACTS  # noqa: E402
-from character import ASSET_DIR, ASSET_H, ASSET_W, LAYERS, load_character, webp_size  # noqa: E402
+from character import ASSET_DIR, LAYERS, RIG_FILE, SIT_H, headroom, load_character, load_rig, webp_size  # noqa: E402
+
+RIG = json.loads((ASSET_DIR / RIG_FILE).read_text(encoding="utf-8"))
+
+
+def copy_assets(folder: Path, rig: dict | None = None) -> None:
+    for name in LAYERS:
+        (folder / f"sit-{name}.webp").write_bytes((ASSET_DIR / f"sit-{name}.webp").read_bytes())
+    (folder / RIG_FILE).write_text(json.dumps(RIG if rig is None else rig), encoding="utf-8")
+
+
+def changed(**fields) -> dict:
+    rig = copy.deepcopy(RIG)
+    rig.update(fields)
+    return rig
 
 
 class CharacterAssetTests(unittest.TestCase):
     def test_committed_layers_load_as_webp(self):
         character = load_character()
         self.assertIsNotNone(character, f"a layer is missing or not WebP in {ASSET_DIR}")
-        for uri in (character.body, character.arm, character.sleeve):
+        self.assertEqual(tuple(character.images), LAYERS)
+        for uri in character.images.values():
             self.assertTrue(uri.startswith("data:image/webp;base64,"))
 
     def test_a_missing_or_foreign_layer_means_no_character_at_all(self):
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            for name in LAYERS:
-                (folder / f"sit-{name}.webp").write_bytes((ASSET_DIR / f"sit-{name}.webp").read_bytes())
+            copy_assets(folder)
             self.assertIsNotNone(load_character(folder))
             (folder / "sit-arm.webp").write_bytes(b"\x89PNG\r\n\x1a\n not a webp")
             self.assertIsNone(load_character(folder))
             (folder / "sit-arm.webp").unlink()
+            self.assertIsNone(load_character(folder))
+
+    def test_no_geometry_means_no_character(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            copy_assets(folder)
+            (folder / RIG_FILE).unlink()
+            self.assertIsNone(load_character(folder))
+            (folder / RIG_FILE).write_text("{not json", encoding="utf-8")
             self.assertIsNone(load_character(folder))
 
 
@@ -39,18 +64,19 @@ def vp8x(width: int, height: int) -> bytes:
 
 
 class LayerSizeTests(unittest.TestCase):
-    def test_committed_layers_have_the_size_the_geometry_was_measured_on(self):
+    def test_committed_layers_have_the_size_the_geometry_says(self):
+        rig = load_rig(ASSET_DIR / RIG_FILE)
         for name in LAYERS:
             raw = (ASSET_DIR / f"sit-{name}.webp").read_bytes()
-            self.assertEqual(webp_size(raw), (ASSET_W, ASSET_H), name)
+            self.assertEqual(webp_size(raw), rig.boxes[name][2:], name)
 
     def test_a_layer_of_another_size_is_refused(self):
-        # Regenerated at another size, every eye/seat/pivot constant would be wrong: draw no plush instead.
+        # Re-cut without its geometry, every eye, seat and joint would be misplaced: draw no plush instead.
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
-            for name in LAYERS:
-                (folder / f"sit-{name}.webp").write_bytes((ASSET_DIR / f"sit-{name}.webp").read_bytes())
-            (folder / "sit-sleeve.webp").write_bytes(vp8x(ASSET_W * 2, ASSET_H * 2))
+            copy_assets(folder)
+            width, height = RIG["layers"]["sleeve"][2:]
+            (folder / "sit-sleeve.webp").write_bytes(vp8x(width * 2, height * 2))
             self.assertIsNone(load_character(folder))
 
     def test_header_sizes_are_read_for_each_webp_flavour(self):
@@ -63,6 +89,67 @@ class LayerSizeTests(unittest.TestCase):
         self.assertEqual(webp_size(lossy), (224, 303))
         self.assertIsNone(webp_size(b"RIFF\x00\x00\x00\x00WEBPXXXX"))
         self.assertIsNone(webp_size(b"short"))
+
+
+class RigTests(unittest.TestCase):
+    """layers.json is written into the SVG as coordinates and colours, so it is checked first."""
+
+    def refused(self, rig) -> bool:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / RIG_FILE
+            path.write_text(json.dumps(rig), encoding="utf-8")
+            return load_rig(path) is None
+
+    def test_committed_geometry_loads_and_fits_the_space_above_the_card(self):
+        rig = load_rig(ASSET_DIR / RIG_FILE)
+        self.assertEqual((rig.width, rig.height), tuple(RIG["size"]))
+        self.assertEqual(tuple(rig.boxes), LAYERS)
+        self.assertLessEqual(headroom(rig), SIT_H)
+        self.assertFalse(self.refused(RIG))
+
+    def test_anything_that_is_not_a_plain_number_is_refused(self):
+        for bad in ("12", None, True, float("nan"), float("inf"), 10 ** 400, -1e300, [1], {"x": 1}):
+            self.assertTrue(self.refused(changed(seat_y=bad)), repr(bad))
+            self.assertTrue(self.refused(changed(neck=[bad, 100])), repr(bad))
+        self.assertTrue(self.refused(changed(arm_pivot=[1, 2, 3])))
+        self.assertTrue(self.refused(changed(mouth=RIG["mouth"][:3])))
+        self.assertTrue(self.refused(changed(size=[224.9, 303])))  # sizes and boxes are whole px
+        layers = copy.deepcopy(RIG["layers"])
+        layers["head"][2] += 0.5
+        self.assertTrue(self.refused(changed(layers=layers)))
+
+    def test_a_file_nested_too_deep_to_parse_is_refused_not_fatal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / RIG_FILE
+            path.write_text("[" * 100_000, encoding="utf-8")
+            self.assertIsNone(load_rig(path))
+
+    def test_colours_must_be_plain_hex(self):
+        for bad in ('#fff"/><script>', "red", "#12345", 7):
+            self.assertTrue(self.refused(changed(eye_white=bad)), repr(bad))
+            eyes = copy.deepcopy(RIG["eyes"])
+            eyes[0]["felt"] = bad
+            self.assertTrue(self.refused(changed(eyes=eyes)), repr(bad))
+
+    def test_layers_must_all_be_there_and_inside_the_figure(self):
+        missing = copy.deepcopy(RIG["layers"])
+        del missing["pupils"]
+        self.assertTrue(self.refused(changed(layers=missing)))
+        for box in ([-1, 0, 10, 10], [0, 0, 0, 10], [220, 0, 10, 10], [0, 300, 10, 10]):
+            layers = copy.deepcopy(RIG["layers"])
+            layers["brows"] = box
+            self.assertTrue(self.refused(changed(layers=layers)), box)
+
+    def test_a_figure_too_tall_for_the_space_above_the_card_is_refused(self):
+        self.assertTrue(self.refused(changed(size=[224, 400], seat_y=300)))
+        self.assertTrue(self.refused(changed(seat_y=0)))
+        self.assertTrue(self.refused(changed(seat_y=RIG["size"][1] + 1)))
+
+    def test_wrong_shapes_are_refused(self):
+        self.assertTrue(self.refused([]))
+        self.assertTrue(self.refused({}))
+        self.assertTrue(self.refused(changed(eyes=RIG["eyes"][:1])))
+        self.assertTrue(self.refused(changed(eyes="two")))
 
 
 class FontTests(unittest.TestCase):
